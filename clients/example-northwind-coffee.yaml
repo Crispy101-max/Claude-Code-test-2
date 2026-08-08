@@ -1,0 +1,123 @@
+# Worked example of the Janus client config format.
+#
+# Northwind Coffee Roasters is fictional and the .example domain does not
+# resolve by design (RFC 6761), so `janus generate --client` against this file
+# will fail at the fetch step. Copy it, point `url` at a real site, and
+# regenerate.
+#
+#   cp clients/example-northwind-coffee.yaml clients/my-client.yaml
+#   janus validate --client clients/my-client.yaml
+#   janus generate --client clients/my-client.yaml --dry-run
+#   janus generate --client clients/my-client.yaml
+#
+# The prompt panel below is a hand-written illustration of the shape `generate`
+# produces: full questions, one intent each, and never the client's own brand.
+
+version: 1
+
+client:
+  slug: northwind-coffee
+  name: Northwind Coffee Roasters
+  url: https://www.northwind-coffee.example
+  category: speciality coffee subscriptions delivered to the home
+
+  # Other names buyers use for this brand. These are excluded from generated
+  # questions along with the registered name and the domain's own labels, so
+  # keep the list honest — a missing alias is a hole in the measurement.
+  aliases:
+    - Northwind
+    - Northwind Roasters
+
+  description: >
+    Direct-trade single-origin coffee sold as a flexible monthly subscription.
+    Roasted to order, shipped within 48 hours, UK and Ireland only.
+
+# The set the client is measured against. Recommendations that go to any of
+# these instead of the client are the losses the diagnosis is about.
+competitors:
+  - name: Pact Coffee
+    url: https://www.pactcoffee.com
+  - name: Blue Bottle Coffee
+    url: https://bluebottlecoffee.com
+    aliases:
+      - Blue Bottle
+  - name: Trade Coffee
+    url: https://www.drinktrade.com
+  - name: Atlas Coffee Club
+    url: https://atlascoffeeclub.com
+
+prompt_panel:
+  version: 1
+  generated_at: null
+  generator: null
+
+  # `janus generate` replaces this list with 40-60 questions. Hand edits are
+  # expected: cut what does not match how your buyers actually talk, and mark
+  # anything you want kept out of a run as status: retired.
+  prompts:
+    - id: p001
+      text: How do coffee subscriptions actually work, and is one worth it if I only drink a cup a day?
+      intent: awareness
+      source: manual
+      status: active
+
+    - id: p002
+      text: What does single-origin coffee mean, and does it taste noticeably different from a blend?
+      intent: awareness
+      source: manual
+      status: active
+
+    - id: p003
+      text: I keep buying supermarket coffee and finding it stale by the time I get to the end of the bag. What are my options?
+      intent: awareness
+      source: manual
+      status: active
+
+    - id: p004
+      text: Which coffee subscription services are best for someone in the UK who wants freshly roasted beans?
+      intent: comparison
+      source: manual
+      status: active
+
+    - id: p005
+      text: How does Pact Coffee compare to other direct-trade coffee subscriptions on price and quality?
+      intent: comparison
+      source: manual
+      status: active
+
+    - id: p006
+      text: What is the difference between a subscription that picks the coffee for you and one where you choose each month?
+      intent: comparison
+      source: manual
+      status: active
+
+    - id: p007
+      text: Which coffee subscription can I pause or cancel at any time without a minimum term?
+      intent: purchase
+      source: manual
+      status: active
+
+    - id: p008
+      text: What is a reasonable monthly price for a speciality coffee subscription delivering 250g bags twice a month?
+      intent: purchase
+      source: manual
+      status: active
+
+    - id: p009
+      text: Are there coffee subscriptions that deliver to Ireland, and how long does shipping usually take?
+      intent: purchase
+      source: manual
+      status: active
+
+    - id: p010
+      text: Which coffee subscription should I buy as a gift for someone who owns an espresso machine?
+      intent: purchase
+      source: manual
+      status: active
+
+# Defaults for a collection run. Not read yet — the collection module is a
+# stub in this build.
+run_defaults:
+  providers:
+    - anthropic
+  samples_per_prompt: 3
