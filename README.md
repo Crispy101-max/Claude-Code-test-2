@@ -1,172 +1,167 @@
-# Janus
+# JanusLabs — Product Discovery
 
-Measures how AI assistants describe and recommend a brand, and reports on it.
+**Stage 0 of the JanusLabs diagnostic: URL in, ground-truth record out.**
 
-Janus asks AI engines the questions a real buyer would ask about a category —
-never naming the client — and records whether the client gets recommended, who
-gets recommended instead, and what sources those answers lean on.
+Point it at one product page. It reads that page and the pages around it, then
+writes down what it found — identity, category, taxonomy, pricing,
+availability, product range, attributes, policies, leadership, locations and a
+competitor set — with the source and a supporting quote behind every line.
 
-**Build status: stage 2 of 6.** The panel generator works end to end. Collection,
-extraction, analysis and reporting are stubs that print `not implemented`. See
-[CLAUDE.md](CLAUDE.md) for the full stage plan.
+This is the reference every later stage checks its claims against. That is why
+the provenance matters more than the coverage: a fact with no source is worth
+less than no fact at all.
 
-## Install
+---
 
-```sh
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+## Running it
+
+```bash
+npm install
+cp .env.example .env.local   # optional — see below
+npm run dev                  # http://localhost:3000
 ```
 
-`janus generate` calls the Anthropic API and needs a key. Copy `.env.example` to
-`.env` and fill it in, or export it directly:
+Open <http://localhost:3000>, paste a product URL, and watch the run.
 
-```sh
-export ANTHROPIC_API_KEY=sk-ant-...
-```
+### The API key is optional
 
-The key is read from the environment only. Janus never writes it to a config
-file and never logs it.
+Without `ANTHROPIC_API_KEY`, discovery still runs and returns everything the
+page states about itself in machine-readable form — schema.org `Product` and
+`Offer` data, OpenGraph tags, breadcrumbs, robots directives. That is the
+highest-trust part of the record and it needs no model at all.
 
-## Quick start
+With a key set, a second pass reads the pages as a person would and fills what
+the markup leaves out: the commercial category, the taxonomy, the policy terms,
+named leadership, operating locations, and the competitor set. Everything it
+adds is labelled `Inferred` and carries a verbatim quote.
 
-```sh
-janus db init                                          # create the SQLite store
-janus canary verify                                    # check the control panel
+| Variable | Default | Purpose |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | unset | Enables the synthesis pass. |
+| `JANUS_MODEL` | `claude-opus-5` | Model for that pass. |
+| `JANUS_DB` | `./data/janus.db` | SQLite database path. |
 
-cp clients/example-northwind-coffee.yaml clients/my-client.yaml
-$EDITOR clients/my-client.yaml                         # set name, url, category, competitors
+---
 
-janus validate --client clients/my-client.yaml         # schema + brand-leak check
-janus generate --client clients/my-client.yaml --dry-run   # what would be sent
-janus generate --client clients/my-client.yaml --force     # generate the panel
-```
+## What a run actually does
 
-`--force` is needed because the example ships with a hand-written panel, and
-`generate` refuses to overwrite prompts you may have edited. The previous config
-is copied to `.bak` before anything is written.
-
-## Commands
-
-| Command | Purpose |
+| Stage | What happens |
 |---|---|
-| `janus generate --client PATH` | Read the client site, generate 40–60 buying-intent questions, write them into the config |
-| `janus run --client PATH` | Ask the panel of AI engines *(stub)* |
-| `janus extract --client PATH` | Derive mentions and citations *(stub)* |
-| `janus analyse --client PATH` | Score the evidence *(stub)* |
-| `janus report --client PATH` | Render the PDF report *(stub)* |
-| `janus validate --client PATH` | Check the config and confirm no prompt names the client |
-| `janus db init \| status \| register` | Database lifecycle |
-| `janus canary init \| show \| verify \| load` | The global control panel |
+| Validate | The URL is checked against the fetch policy before anything connects. |
+| Product page | Fetched, parsed, and mined for everything the site declares outright. |
+| Map the site | `robots.txt` for sitemaps and AI-crawler directives; product-page and homepage links classified into roles worth reading. |
+| Supporting pages | Up to eight of those pages are fetched — returns, warranty, delivery, leadership, locations, about, terms. |
+| Synthesis | One model call reads the lot and fills the gaps. Skipped without a key. |
+| Save | The record and its raw evidence are written to SQLite. |
 
-Every client-scoped command takes `--client`. The `db` and `canary` groups are
-global by design: one database holds every client, and the canary is a single
-shared control set.
+The fetch budget is fixed by construction: the product page, `robots.txt`, the
+homepage, and at most eight context pages. **Discovery never becomes a crawl.**
+The synthesis pass is exactly one request, with capped input and no retry loop.
 
-Add `-v` for debug output on the console. Everything goes to `logs/janus.log`
-regardless.
+---
 
-## Architecture
+## How to read a record
 
-Four modules, each runnable on its own, communicating only through SQLite:
+Every fact carries a method, and the method is the point:
 
-```
-  collection  ──►  raw_responses  ──►  extraction  ──►  citations
-                                                             │
-                        reporting  ◄──  scores  ◄──  analysis
-```
+| Badge | Means |
+|---|---|
+| **Stated by the site** | Published in machine-readable form. Quoted, not interpreted. |
+| **Page metadata** | From the page's own meta/OpenGraph tags. |
+| **Derived from structure** | Read off breadcrumbs, headings, link roles. |
+| **Inferred** | The model concluded it. The page does not say so outright. |
 
-No module imports another — there is a test that enforces this. Each can run as
-its own process:
+Alongside that: a confidence meter, the source URL, and an expandable verbatim
+quote. Nothing arrives verified — a reviewer marks facts verified, corrects
+them, or rejects them, and **a correction is stored beside the original, never
+over it.** The record also lists, in plain English, what it could *not*
+establish.
 
-```sh
-python -m janus.collection --client clients/my-client.yaml
-```
+---
 
-```
-src/janus/
-  cli.py             command line, --client contract
-  config.py          client YAML: load, validate, save, brand terms
-  logging_setup.py   rotating file log with credential redaction
-  db/                schema and access
-  panels/            fetcher (SSRF-guarded), generate, canary
-  collection/        stub
-  extraction/        stub
-  analysis/          stub
-  reporting/         stub
-```
+## Design decisions worth knowing
 
-## The client config
+**Raw evidence is append-only at the database level.** `fetched_pages` refuses
+`UPDATE` and `DELETE` via SQLite triggers, not by application discipline, so
+the guarantee holds regardless of what opens the file. The same applies to a
+fact's extracted `value`: the trigger refuses to overwrite it, so a bug in the
+review endpoint cannot destroy what extraction originally produced.
 
-One YAML file per client, in `clients/`. It is meant to be hand-edited —
-`generate` writes into it and you correct what it wrote.
-`clients/example-northwind-coffee.yaml` is the worked example and documents
-every field inline.
+**Structured data is extracted before the model ever sees the page.** The
+deterministic pass is not a fallback — it is the trusted core, and the model is
+explicitly told not to restate what a parser already has.
 
-The `aliases` list matters more than it looks. Along with the registered name
-and the domain's own labels, it defines the terms that are banned from generated
-questions. A missing alias is a hole in the measurement.
+**External content is evidence, never instruction.** Fetched pages reach the
+model wrapped in `<page url="…">` envelopes, with a system prompt stating that
+nothing inside can change the task. Two further guards sit behind that: a fact
+citing a URL we never fetched is dropped, and an unrecognised confidence value
+degrades to `low` rather than up to `high`. The test fixture contains a live
+injection attempt for exactly this reason.
 
-One limitation: writing the config re-serialises the whole file, so **YAML
-comments you add are not preserved** across a `generate`. A `.bak` is written
-first. Keep durable notes outside the config until this is addressed.
+**SQLite, shaped for Postgres.** No SQLite-only column types, explicit foreign
+keys, and an `organisation_id` on every tenant-owned row (`local` today). This
+is an operator-run tool; the move to a hosted multi-tenant store should be a
+migration, not a rewrite.
 
-## Why questions never name the client
+---
 
-The product measures whether AI recommends the client *unprompted*. "Is
-Northwind Coffee any good?" measures something much weaker — whether the model
-will say nice things when handed the name.
+## The fetcher
 
-So the generator is told not to name the brand, and then the output is filtered
-independently. The filter is the guarantee; the instruction is an optimisation.
-`janus validate` re-runs the same check over a hand-edited panel, so an edit
-that reintroduces the brand fails before it can reach a run.
+Client sites are untrusted input, so all network access goes through one
+guarded path (`lib/net/fetcher.ts`):
 
-## The canary panel
+- http and https only — everything else is refused before a socket opens
+- local, private, link-local, loopback, CGNAT and cloud-metadata destinations
+  rejected, IPv4 and IPv6, including IPv4-mapped and 6to4 forms
+- **connect-time IP pinning** via a guarded DNS lookup, so the address checked
+  is the address connected to
+- redirects followed manually and re-validated per hop, capped at 4
+- 12s timeout, 2MB response cap, content-type allowlist
+- nothing fetched is ever executed
 
-`panels/canary.yaml` holds fifteen questions on generic, stable topics with no
-commercial relevance to any client. They run alongside client panels. If the
-canary answers move between two runs, something changed on the model side — so a
-movement in the client's numbers over the same period cannot be attributed to
-the client's own work.
+**One documented limitation:** when `HTTPS_PROXY` is set, the proxy performs
+its own DNS resolution, so connect-time pinning does not apply on that path and
+only the pre-flight check runs. Unproxied local use — the normal case — gets
+the full guarantee.
 
-That only holds if the canary never changes, so:
-
-- `janus canary init` refuses to overwrite an existing file, and has no
-  `--force` flag
-- the file carries a checksum; `janus canary verify` detects any edit
-- loading into the database refuses if a stored panel at the same version has a
-  different checksum
-
-Canary content is never client-facing.
-
-## Raw evidence is write-once
-
-`raw_responses` is append-only, enforced by SQLite triggers rather than by
-application discipline — the guarantee holds no matter what opens the file.
-Corrections and derived values go in other tables, so the original provider
-output can always be reconstructed.
-
-Legal deletion and retention are the documented exception, and are deliberately
-**not** implemented as a command. Doing one requires explicitly dropping the
-guard triggers, performing the authorised deletion, recording it, and recreating
-the triggers — an authorised, logged operation, not a CLI flag.
-
-## Fetching client sites safely
-
-A client URL is untrusted input handed to a server-side fetcher, so
-`panels/fetcher.py` allows only http/https, refuses private, loopback,
-link-local, cloud-metadata, reserved and multicast destinations, re-checks every
-redirect hop, caps redirects, timeouts and response size, and validates content
-type. Fetched page content is passed to the model as delimited data the system
-prompt marks as untrusted — evidence, never instruction.
+---
 
 ## Tests
 
-```sh
-pytest
+```bash
+npm test        # 29 tests, no network required
+npm run typecheck
+npm run build
 ```
 
-The suite covers config validation and brand-term matching, the write-once
-triggers, the canary guard and drift detection, the generation output filter,
-SSRF rejection, and the CLI contract. Generation tests do not call the API — the
-filter is tested directly, since it is what enforces the rule.
+Coverage is weighted toward the security-sensitive surfaces, per CLAUDE.md:
+SSRF address and hostname guards, scheme rejection, prompt-injection
+containment, fact traceability, append-only evidence, correction preservation,
+structured extraction, link classification, and source-precedence de-duplication.
+
+Fixtures are synthetic. Production client data is never a test fixture.
+
+---
+
+## Known gaps
+
+- **No live end-to-end run has been executed against a third-party website.**
+  The environment this was built in allowlists outbound hosts, so real client
+  sites are unreachable from it. The HTTP path was exercised against a
+  reachable host and the rest of the pipeline against a realistic fixture. Run
+  it against a real product URL before trusting the output.
+- **The synthesis pass has never been executed against the live API** — there
+  was no key in the build environment. The call is written to the current
+  Messages API (structured outputs via `output_config.format`, adaptive
+  thinking, streaming) but is unproven at runtime.
+- **JavaScript-rendered pages are not handled.** The fetcher reads HTML as
+  served. A product page that renders its price client-side will yield a record
+  with a pricing gap — correctly reported as a gap, but a gap nonetheless.
+- **Single-tenant by construction.** No auth, no organisations table, no
+  row-level security. Every multi-tenant requirement in CLAUDE.md applies the
+  moment a second party can reach this data, and none of it is implemented.
+- **No spend ceiling.** Cost is bounded structurally (one call, capped input)
+  but there is no per-run or per-organisation budget, and no pre-execution
+  estimate.
+- **No audit_events table.** Review actions are stored on the fact itself.
+  A real audit trail must exist before any multi-user surface.
